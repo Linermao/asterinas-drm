@@ -28,8 +28,12 @@ use aster_drm::{
         DrmKms, DrmKmsOps, KmsModeConfig,
         display_info::{DrmDisplayInfo, SubpixelOrder},
         display_mode::DrmDisplayMode,
+        modeset::{
+            KmsModesetState,
+            atomic::{self, DrmAtomicOps, DrmAtomicState, DrmPlaneCheckLimits},
+        },
         objects::{
-            KmsObjectIndex,
+            KmsObjectIndex, KmsObjectStore,
             builder::KmsObjectStoreBuilder,
             connector::{
                 DrmConnector, DrmConnectorProbeState, DrmConnectorStatus, DrmConnectorType,
@@ -244,6 +248,10 @@ impl DrmKmsOps for SimpleDrmDevice {
         &self.kms
     }
 
+    fn as_atomic_ops(&self) -> Option<&dyn DrmAtomicOps> {
+        Some(self)
+    }
+
     fn probe_connector(&self, _connector: &DrmConnector) -> Result<DrmConnectorProbeState> {
         const SIMPLEDRM_ASSUMED_DPI: u32 = 96;
 
@@ -297,5 +305,67 @@ impl DrmKmsOps for SimpleDrmDevice {
 
     fn disable_vblank(&self, crtc: &DrmCrtc) {
         vblank::drm_vblank_stop_timer(crtc);
+    }
+}
+
+impl DrmAtomicOps for SimpleDrmDevice {
+    fn atomic_check(
+        &self,
+        modeset_state: &KmsModesetState,
+        object_store: &KmsObjectStore,
+        atomic_state: &mut DrmAtomicState,
+    ) -> Result<()> {
+        atomic::atomic_helper_check_plane(
+            modeset_state,
+            object_store,
+            atomic_state,
+            DrmPlaneCheckLimits::new(1 << 16, 1 << 16, false, false),
+        )?;
+        atomic::atomic_helper_check_crtc_mode_size(
+            modeset_state,
+            object_store,
+            atomic_state,
+            DrmSize::new(
+                u32::try_from(self.boot_framebuffer.width())?,
+                u32::try_from(self.boot_framebuffer.height())?,
+            ),
+        )?;
+        atomic::atomic_helper_check_crtc_primary_plane(modeset_state, object_store, atomic_state)?;
+        atomic::atomic_helper_check_crtc_connectors(modeset_state, object_store, atomic_state)?;
+        atomic::atomic_helper_check_connector_routing(modeset_state, object_store, atomic_state)?;
+        Ok(())
+    }
+
+    fn atomic_commit(
+        &self,
+        modeset_state: &mut KmsModesetState,
+        object_store: &KmsObjectStore,
+        atomic_state: &DrmAtomicState,
+    ) -> Result<()> {
+        atomic::atomic_helper_commit(modeset_state, object_store, atomic_state, self)?;
+        Ok(())
+    }
+
+    fn atomic_commit_tail(&self, modeset_state: &KmsModesetState, object_store: &KmsObjectStore) {
+        let crtc = object_store
+            .static_objects()
+            .crtcs()
+            .next()
+            .expect("simpledrm only has one CRTC");
+        if !modeset_state.crtc_state(crtc.index()).is_active() {
+            return;
+        }
+
+        // Static objects keeps the primary plane alive.
+        let primary_plane = crtc.primary_plane().upgrade().unwrap();
+        let plane_state = modeset_state.plane_state(primary_plane.index());
+        let Some(framebuffer) = plane_state.framebuffer() else {
+            return;
+        };
+
+        if let Err(error) = self.flush_framebuffer(framebuffer.as_ref(), plane_state.source_rect())
+        {
+            ostd::warn!("simpledrm framebuffer flush failed: {:?}", error);
+        }
     }
 }
