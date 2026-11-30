@@ -28,8 +28,17 @@ use aster_drm::{
         DrmKms, DrmKmsOps, KmsModeConfig,
         display_info::{DrmDisplayInfo, SubpixelOrder},
         display_mode::DrmDisplayMode,
+        modeset::{
+            KmsModesetState,
+            atomic::{
+                DrmAtomicOps, DrmAtomicState, DrmPlaneCheckLimits,
+                atomic_helper_check_connector_routing, atomic_helper_check_crtc_connectors,
+                atomic_helper_check_crtc_mode_size, atomic_helper_check_crtc_primary_plane,
+                atomic_helper_check_plane, atomic_helper_commit,
+            },
+        },
         objects::{
-            KmsObjectIndex,
+            KmsObjectIndex, KmsObjectStore,
             builder::KmsObjectStoreBuilder,
             connector::{
                 DrmConnector, DrmConnectorProbeState, DrmConnectorStatus, DrmConnectorType,
@@ -253,6 +262,10 @@ impl DrmKmsOps for SimpleDrmDevice {
         &self.kms
     }
 
+    fn as_atomic_ops(&self) -> Option<&dyn DrmAtomicOps> {
+        Some(self)
+    }
+
     fn probe_connector(&self, _connector: &DrmConnector) -> Result<DrmConnectorProbeState> {
         const SIMPLEDRM_VREFRESH_HZ: u32 = 60;
         const SIMPLEDRM_ASSUMED_DPI: u32 = 96;
@@ -315,5 +328,90 @@ impl DrmKmsOps for SimpleDrmDevice {
             return;
         }
         self.software_vblank.disable();
+    }
+}
+
+impl DrmAtomicOps for SimpleDrmDevice {
+    fn atomic_check(
+        &self,
+        modeset_state: &KmsModesetState,
+        object_store: &KmsObjectStore,
+        atomic_state: &mut DrmAtomicState,
+    ) -> Result<()> {
+        atomic_helper_check_plane(
+            modeset_state,
+            object_store,
+            atomic_state,
+            DrmPlaneCheckLimits::new(1 << 16, 1 << 16, false, false),
+        )?;
+        atomic_helper_check_crtc_mode_size(
+            modeset_state,
+            object_store,
+            atomic_state,
+            DrmSize::new(
+                u32::try_from(self.boot_framebuffer.width())?,
+                u32::try_from(self.boot_framebuffer.height())?,
+            ),
+        )?;
+        atomic_helper_check_crtc_primary_plane(modeset_state, object_store, atomic_state)?;
+        atomic_helper_check_crtc_connectors(modeset_state, object_store, atomic_state)?;
+        atomic_helper_check_connector_routing(modeset_state, object_store, atomic_state)?;
+        Ok(())
+    }
+
+    fn atomic_commit(
+        &self,
+        modeset_state: &mut KmsModesetState,
+        object_store: &KmsObjectStore,
+        atomic_state: &DrmAtomicState,
+    ) -> Result<()> {
+        for (crtc_index, new_crtc_state) in atomic_state.crtc_states.iter() {
+            let old_state = modeset_state.crtc_state(*crtc_index);
+            let crtc = object_store
+                .static_objects()
+                .lookup_crtc_by_index(*crtc_index)
+                .unwrap();
+
+            match (old_state.is_active(), new_crtc_state.is_active()) {
+                (false, true) => {
+                    crtc.vblank().enable();
+                    if let Err(error) = self.enable_vblank(*crtc_index) {
+                        crtc.vblank().disable();
+                        return Err(error);
+                    }
+                }
+                (true, false) => {
+                    self.disable_vblank(*crtc_index);
+                    crtc.vblank().disable();
+                }
+                _ => {}
+            }
+        }
+
+        atomic_helper_commit(modeset_state, object_store, atomic_state)?;
+        Ok(())
+    }
+
+    fn atomic_commit_tail(&self, modeset_state: &KmsModesetState, object_store: &KmsObjectStore) {
+        let crtc = object_store
+            .static_objects()
+            .crtcs()
+            .next()
+            .expect("simpledrm only has one CRTC");
+        if !modeset_state.crtc_state(crtc.index()).is_active() {
+            return;
+        }
+
+        // Static objects keeps the primary plane alive.
+        let primary_plane = crtc.primary_plane().upgrade().unwrap();
+        let plane_state = modeset_state.plane_state(primary_plane.index());
+        let Some(framebuffer) = plane_state.framebuffer() else {
+            return;
+        };
+
+        if let Err(error) = self.flush_framebuffer(framebuffer.as_ref(), plane_state.source_rect())
+        {
+            ostd::warn!("simpledrm framebuffer flush failed: {:?}", error);
+        }
     }
 }
