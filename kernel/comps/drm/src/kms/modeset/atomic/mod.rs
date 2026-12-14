@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use alloc::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Weak},
     vec::Vec,
 };
@@ -431,6 +431,48 @@ impl DrmAtomicState {
 
     pub(crate) fn needs_modeset(&self) -> bool {
         self.needs_modeset
+    }
+
+    /// Returns the CRTCs that will report page flip completion for this atomic request.
+    pub(crate) fn crtcs_for_page_flip_events(
+        &self,
+        modeset_state: &KmsModesetState,
+    ) -> Result<BTreeSet<KmsObjectIndex>> {
+        let mut crtcs: BTreeSet<KmsObjectIndex> = self.crtc_states.keys().copied().collect();
+
+        // Plane and connector updates can affect a CRTC without updating its own state.
+        let plane_crtcs = self.plane_states.iter().flat_map(|(&index, pending)| {
+            [modeset_state.plane_state(index).crtc(), pending.crtc()]
+        });
+        let connector_crtcs = self.connector_states.iter().flat_map(|(&index, pending)| {
+            [modeset_state.connector_state(index).crtc(), pending.crtc()]
+        });
+        crtcs.extend(
+            plane_crtcs
+                .chain(connector_crtcs)
+                .filter_map(Weak::upgrade)
+                .map(|crtc| crtc.index()),
+        );
+
+        if crtcs.is_empty() {
+            return Err(errno!(
+                EINVAL,
+                "a page flip event requires an affected CRTC"
+            ));
+        }
+
+        for index in crtcs.iter().copied() {
+            let current = modeset_state.crtc_state(index);
+            let pending = self.crtc_states.get(&index).unwrap_or(current);
+            if !current.is_active() && !pending.is_active() {
+                return Err(errno!(
+                    EINVAL,
+                    "a page flip event requires the CRTC to be active before or after the commit"
+                ));
+            }
+        }
+
+        Ok(crtcs)
     }
 
     pub fn check(

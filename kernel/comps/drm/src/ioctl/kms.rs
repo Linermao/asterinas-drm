@@ -1022,14 +1022,10 @@ impl DrmFile {
                 "nonblocking atomic commits are not supported"
             ));
         }
-        if flags
-            .intersects(DrmModeAtomicFlags::PAGE_FLIP_EVENT | DrmModeAtomicFlags::PAGE_FLIP_ASYNC)
-        {
-            // TODO: Reserve page flip events before committing
-            // and deliver them when the flip completes.
+        if flags.contains(DrmModeAtomicFlags::PAGE_FLIP_ASYNC) {
             return Err(errno!(
                 EOPNOTSUPP,
-                "atomic page flip events are not supported"
+                "asynchronous atomic page flips are not supported"
             ));
         }
 
@@ -1089,8 +1085,26 @@ impl DrmFile {
             return Ok(0);
         }
 
+        let mut page_flip_events = Vec::new();
+        if flags.contains(DrmModeAtomicFlags::PAGE_FLIP_EVENT) {
+            let static_objects = object_store.static_objects();
+            for index in atomic_state.crtcs_for_page_flip_events(&modeset_state)? {
+                let crtc = static_objects
+                    .lookup_crtc_by_index(index)
+                    .ok_or(Errno::ENOENT)?;
+                let reservation = self
+                    .event_receiver()
+                    .reserve_event_space(size_of::<DrmPageFlipResponse>())?;
+                page_flip_events.push((crtc, reservation));
+            }
+        }
+
         atomic_ops.atomic_commit(&mut modeset_state, object_store, &atomic_state)?;
         atomic_ops.atomic_commit_tail(&modeset_state, object_store);
+
+        for (crtc, reservation) in page_flip_events {
+            crtc.send_page_flip_event(args.user_data, reservation);
+        }
 
         Ok(0)
     }
