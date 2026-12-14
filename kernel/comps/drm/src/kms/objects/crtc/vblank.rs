@@ -101,8 +101,10 @@ impl DrmVblank {
         })
     }
 
-    pub(crate) fn sequence(&self) -> u64 {
-        self.inner.lock().sequence
+    /// Returns the latest vblank sequence and its corresponding timestamp.
+    pub(crate) fn sequence_and_timestamp(&self) -> (u64, Duration) {
+        let inner = self.inner.lock();
+        (inner.sequence, inner.timestamp)
     }
 
     pub(super) fn enable(&self) -> Result<()> {

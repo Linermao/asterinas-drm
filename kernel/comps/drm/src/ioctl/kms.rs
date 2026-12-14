@@ -11,6 +11,7 @@ use zerocopy::IntoBytes;
 
 use crate::{
     device::DrmFeatures,
+    event::DrmPageFlipResponse,
     file::{DrmClientCaps, DrmFile},
     ioctl::ioctl_defs,
     kms::{
@@ -166,7 +167,7 @@ impl DrmFile {
             .ok_or(Errno::EINVAL)?;
         let vblank = crtc.vblank();
 
-        let current_sequence = vblank.sequence();
+        let current_sequence = vblank.sequence_and_timestamp().0;
         let mut target_sequence = if flags.contains(DrmWaitVblankFlags::RELATIVE) {
             // Clears RELATIVE because the reply sequence is absolute, not a relative offset.
             flags.remove(DrmWaitVblankFlags::RELATIVE);
@@ -700,6 +701,85 @@ impl DrmFile {
         // TODO: Disable the affected display paths through the driver
         // and synchronize the CRTC and routing states as needed.
         let _ = self.remove_framebuffer(fb_id)?;
+        Ok(0)
+    }
+
+    pub(super) fn drm_mode_page_flip(&self, cmd: ioctl_defs::ModePageFlip) -> Result<i32> {
+        bitflags::bitflags! {
+            /// Linux `DRM_MODE_PAGE_FLIP_*` flags for `DRM_IOCTL_MODE_PAGE_FLIP`.
+            ///
+            /// Reference: <https://github.com/torvalds/linux/blob/v6.17/include/uapi/drm/drm_mode.h#L959-L995>.
+            struct DrmPageFlipFlags: u32 {
+                /// Requests a `DRM_EVENT_FLIP_COMPLETE` event when the page flip completes.
+                const EVENT = 0x01;
+                /// Requests a page flip as soon as possible, without waiting for vblank.
+                const ASYNC = 0x02;
+                /// Interprets `sequence` as the absolute target vblank sequence number.
+                const TARGET_ABSOLUTE = 0x04;
+                /// Interprets `sequence` as an offset from the vblank sequence at ioctl time.
+                const TARGET_RELATIVE = 0x08;
+            }
+        }
+
+        let args: DrmModePageFlip = cmd.read()?;
+        let flags = DrmPageFlipFlags::from_bits(args.flags)
+            .ok_or_else(|| errno!(EINVAL, "the DRM page flip request contains unknown flags"))?;
+
+        if flags.contains(DrmPageFlipFlags::TARGET_ABSOLUTE | DrmPageFlipFlags::TARGET_RELATIVE) {
+            return Err(errno!(
+                EINVAL,
+                "absolute and relative page flip targets are mutually exclusive"
+            ));
+        }
+
+        if args.reserved != 0 {
+            return Err(errno!(EINVAL, "the page flip reserved field must be zero"));
+        }
+
+        if flags.intersects(
+            DrmPageFlipFlags::TARGET_ABSOLUTE
+                | DrmPageFlipFlags::TARGET_RELATIVE
+                | DrmPageFlipFlags::ASYNC,
+        ) {
+            // TODO: Resolve the target vblank sequence for the selected CRTC
+            // and pass it to a target-aware page flip operation.
+            // For async flips, check driver support and submit the flip without waiting for vblank.
+            return Err(errno!(
+                EOPNOTSUPP,
+                "targeted and asynchronous page flips are not supported"
+            ));
+        }
+
+        let kms_ops = self.device().as_kms_ops().unwrap();
+        let kms = kms_ops.kms();
+        let object_store = kms.object_store();
+
+        let crtc = object_store
+            .static_objects()
+            .lookup_crtc_by_id(args.crtc_id)
+            .ok_or(Errno::ENOENT)?;
+        let framebuffer = object_store
+            .dynamic_objects()
+            .lock()
+            .lookup_framebuffer(args.fb_id)
+            .ok_or(Errno::ENOENT)?;
+
+        let reservation = flags
+            .contains(DrmPageFlipFlags::EVENT)
+            .then(|| {
+                self.event_receiver()
+                    .reserve_event_space(size_of::<DrmPageFlipResponse>())
+            })
+            .transpose()?;
+
+        let mut modeset_state = kms.modeset_state().lock();
+
+        kms_ops.page_flip(&mut modeset_state, object_store, crtc, &framebuffer)?;
+
+        if let Some(reservation) = reservation {
+            crtc.send_page_flip_event(args.user_data, reservation);
+        }
+
         Ok(0)
     }
 
@@ -1318,6 +1398,19 @@ struct DrmClipRect {
     y1: u16,
     x2: u16,
     y2: u16,
+}
+
+/// `struct drm_mode_crtc_page_flip` in Linux.
+///
+/// Reference: <https://elixir.bootlin.com/linux/v6.17/source/include/uapi/drm/drm_mode.h#L997-#L1027>.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod)]
+pub(super) struct DrmModePageFlip {
+    crtc_id: u32,
+    fb_id: u32,
+    flags: u32,
+    reserved: u32,
+    user_data: u64,
 }
 
 bitflags::bitflags! {

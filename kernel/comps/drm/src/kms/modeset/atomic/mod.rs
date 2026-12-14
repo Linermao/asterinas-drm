@@ -26,6 +26,7 @@ use crate::{
     utils::{DrmCrtcRect, DrmRect, DrmSize, DrmU16F16},
 };
 
+mod page_flip;
 mod refresh_dirty_fb;
 pub mod set_crtc;
 

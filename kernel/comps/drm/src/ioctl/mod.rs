@@ -104,6 +104,10 @@ impl DrmFile {
                 self.check_kms_ioctl_access(DrmIoctlAccess::empty())?;
                 self.drm_mode_rm_fb(cmd)
             }
+            cmd @ ModePageFlip => {
+                self.check_kms_ioctl_access(DrmIoctlAccess::MASTER)?;
+                self.drm_mode_page_flip(cmd)
+            }
             cmd @ ModeDirtyFb => {
                 self.check_kms_ioctl_access(DrmIoctlAccess::MASTER)?;
                 self.drm_mode_dirty_fb(cmd)
@@ -222,7 +226,7 @@ mod ioctl_defs {
                 DrmModeAtomic, DrmModeCreateBlob, DrmModeCrtc, DrmModeDestroyBlob, DrmModeFbCmd,
                 DrmModeFbDirtyCmd, DrmModeGetBlob, DrmModeGetConnector, DrmModeGetEncoder,
                 DrmModeGetPlane, DrmModeGetPlaneRes, DrmModeGetProperty, DrmModeGetResources,
-                DrmModeObjectGetProps, DrmSetClientCap, DrmWaitVblank,
+                DrmModeObjectGetProps, DrmModePageFlip, DrmSetClientCap, DrmWaitVblank,
             },
         },
         kms::objects::KmsObjectId,
@@ -251,6 +255,7 @@ mod ioctl_defs {
     pub(super) type ModeGetPropBlob         = ioc!(DRM_IOCTL_MODE_GETPROPBLOB,          b'd', 0xac, InOutData<DrmModeGetBlob>);
     pub(super) type ModeAddFb               = ioc!(DRM_IOCTL_MODE_ADDFB,                b'd', 0xae, InOutData<DrmModeFbCmd>);
     pub(super) type ModeRmFb                = ioc!(DRM_IOCTL_MODE_RMFB,                 b'd', 0xaf, InOutData<KmsObjectId>);
+    pub(super) type ModePageFlip            = ioc!(DRM_IOCTL_MODE_PAGE_FLIP,            b'd', 0xb0, InOutData<DrmModePageFlip>);
     pub(super) type ModeDirtyFb             = ioc!(DRM_IOCTL_MODE_DIRTYFB,              b'd', 0xb1, InOutData<DrmModeFbDirtyCmd>);
     pub(super) type ModeGetPlaneResources   = ioc!(DRM_IOCTL_MODE_GETPLANERESOURCES,    b'd', 0xb5, InOutData<DrmModeGetPlaneRes>);
     pub(super) type ModeGetPlane            = ioc!(DRM_IOCTL_MODE_GETPLANE,             b'd', 0xb6, InOutData<DrmModeGetPlane>);

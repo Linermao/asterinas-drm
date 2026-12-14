@@ -283,6 +283,23 @@ impl DrmKmsOps for SimpleDrmDevice {
 
         Ok(())
     }
+
+    fn page_flip(
+        &self,
+        modeset_state: &mut KmsModesetState,
+        object_store: &KmsObjectStore,
+        crtc: &Arc<DrmCrtc>,
+        framebuffer: &Arc<DrmFramebuffer>,
+    ) -> Result<()> {
+        let mut atomic_state =
+            DrmAtomicState::build_from_page_flip(&modeset_state, object_store, crtc, &framebuffer)?;
+
+        self.atomic_check(modeset_state, object_store, &mut atomic_state)?;
+        self.atomic_commit(modeset_state, object_store, &atomic_state)?;
+        self.atomic_commit_tail(modeset_state, object_store);
+
+        Ok(())
+    }
 }
 
 impl DrmAtomicOps for SimpleDrmDevice {

@@ -6,9 +6,12 @@ use core::num::NonZeroU32;
 use aster_core::prelude::*;
 
 use self::vblank::DrmVblank;
-use crate::kms::objects::{
-    KmsObjectId, KmsObjectIndex, OwnedKmsObjectId, plane::DrmPlane,
-    property::DrmPropertyAttachments,
+use crate::{
+    event::{DrmEventReservation, DrmEventResponse, DrmPageFlipResponse},
+    kms::objects::{
+        KmsObjectId, KmsObjectIndex, OwnedKmsObjectId, plane::DrmPlane,
+        property::DrmPropertyAttachments,
+    },
 };
 
 pub(crate) mod vblank;
@@ -71,6 +74,18 @@ impl DrmCrtc {
 
     pub(crate) fn disable_vblank(&self) {
         self.vblank.disable();
+    }
+
+    pub(crate) fn send_page_flip_event(&self, user_data: u64, reservation: DrmEventReservation) {
+        let (sequence, timestamp) = self.vblank().sequence_and_timestamp();
+        // A synchronous flip can finish before the first software vblank.
+        let timestamp = if timestamp.is_zero() {
+            aster_time::read_monotonic_time()
+        } else {
+            timestamp
+        };
+        let response = DrmPageFlipResponse::new(user_data, self.id(), sequence, timestamp);
+        reservation.consume_with_response(DrmEventResponse::PageFlip(response));
     }
 }
 

@@ -4,7 +4,7 @@ use alloc::{
     collections::VecDeque,
     sync::{Arc, Weak},
 };
-use core::fmt::Debug;
+use core::{fmt::Debug, time::Duration};
 
 use aster_core::{
     events::IoEvents,
@@ -181,18 +181,46 @@ impl Drop for DrmEventReservation {
 #[derive(Debug)]
 pub(crate) enum DrmEventResponse {
     Vblank(DrmVblankResponse),
+    PageFlip(DrmPageFlipResponse),
 }
 
 impl DrmEventResponse {
     pub(crate) fn len(&self) -> usize {
         match self {
             Self::Vblank(response) => size_of_val(response),
+            Self::PageFlip(response) => size_of_val(response),
         }
     }
 
     pub(crate) fn as_bytes(&self) -> &[u8] {
         match self {
             Self::Vblank(response) => response.as_bytes(),
+            Self::PageFlip(response) => response.as_bytes(),
+        }
+    }
+}
+
+/// A page flip completion event encoded as Linux's `struct drm_event_vblank`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod)]
+pub(crate) struct DrmPageFlipResponse {
+    base: DrmEventBase,
+    user_data: u64,
+    tv_sec: u32,
+    tv_usec: u32,
+    sequence: u32,
+    crtc_id: u32,
+}
+
+impl DrmPageFlipResponse {
+    pub(crate) fn new(user_data: u64, crtc_id: u32, sequence: u64, timestamp: Duration) -> Self {
+        Self {
+            base: DrmEventBase::new(DrmEventType::PageFlipComplete, size_of::<Self>() as u32),
+            user_data,
+            tv_sec: timestamp.as_secs() as u32,
+            tv_usec: timestamp.subsec_micros(),
+            sequence: sequence as u32,
+            crtc_id,
         }
     }
 }
@@ -221,4 +249,5 @@ impl DrmEventBase {
 #[derive(Debug)]
 pub(crate) enum DrmEventType {
     Vblank = 0x01,
+    PageFlipComplete = 0x02,
 }

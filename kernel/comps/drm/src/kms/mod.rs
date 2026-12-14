@@ -77,6 +77,18 @@ pub trait DrmKmsOps: DrmDevice {
         object_store: &KmsObjectStore,
         framebuffer: &Arc<DrmFramebuffer>,
     ) -> Result<()>;
+
+    /// Replaces the framebuffer on the CRTC's primary plane.
+    ///
+    /// The caller holds the modeset lock while the driver validates the request,
+    /// updates `modeset_state`, and applies the new framebuffer.
+    fn page_flip(
+        &self,
+        modeset_state: &mut KmsModesetState,
+        object_store: &KmsObjectStore,
+        crtc: &Arc<DrmCrtc>,
+        framebuffer: &Arc<DrmFramebuffer>,
+    ) -> Result<()>;
 }
 
 /// A DRM device's mode configuration, KMS objects, and current modeset state.
