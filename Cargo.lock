@@ -488,6 +488,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "aster-virtio-gpu"
+version = "0.1.0"
+dependencies = [
+ "aster-virtio",
+ "component",
+ "ostd",
+]
+
+[[package]]
 name = "asterinas"
 version = "0.1.0"
 dependencies = [
@@ -496,6 +505,7 @@ dependencies = [
  "aster-i8042",
  "aster-simpledrm",
  "aster-uart",
+ "aster-virtio-gpu",
  "ostd",
 ]
 
