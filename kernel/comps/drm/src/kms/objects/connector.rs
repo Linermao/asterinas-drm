@@ -45,7 +45,7 @@ impl DrmConnector {
         self.id.value()
     }
 
-    pub(crate) fn index(&self) -> KmsObjectIndex {
+    pub fn index(&self) -> KmsObjectIndex {
         self.index
     }
 

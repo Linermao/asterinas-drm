@@ -27,7 +27,7 @@ use crate::{
 ///
 /// Each device can have zero or more virtqueues.
 #[derive(Debug)]
-pub(crate) struct VirtQueue {
+pub struct VirtQueue {
     /// Descriptor table
     descs: Vec<DescriptorSlot>,
     /// Available ring
@@ -61,7 +61,7 @@ pub(crate) struct VirtQueue {
 
 /// An error returned by [`VirtQueue::new`].
 #[derive(Debug)]
-pub(crate) enum CreationError {
+pub enum CreationError {
     InvalidArgs,
     ResourceAlloc(ostd::Error),
     Transport(VirtioTransportError),
@@ -69,14 +69,14 @@ pub(crate) enum CreationError {
 
 /// An error returned by [`VirtQueue::add_dma_bufs`] and its friends.
 #[derive(Debug)]
-pub(crate) enum AddBufsError {
+pub enum AddBufsError {
     InvalidArgs,
     BufferTooSmall,
 }
 
 /// An error returned by [`VirtQueue::pop_used`] and its friends.
 #[derive(Debug)]
-pub(crate) enum PopUsedError {
+pub enum PopUsedError {
     NotReady,
 }
 
@@ -103,7 +103,7 @@ struct DescriptorSlot {
 
 impl VirtQueue {
     /// Creates a new virtqueue.
-    pub(crate) fn new(
+    pub fn new(
         idx: u16,
         size: u16,
         transport: &dyn VirtioTransport,
@@ -271,7 +271,7 @@ impl VirtQueue {
     /// result.
     ///
     /// Ref: linux virtio_ring.c virtqueue_add
-    pub(crate) fn add_dma_bufs<I: DmaBuf + ?Sized, O: DmaBuf + ?Sized>(
+    pub fn add_dma_bufs<I: DmaBuf + ?Sized, O: DmaBuf + ?Sized>(
         &mut self,
         inputs: &[&I],
         outputs: &[&O],
@@ -411,7 +411,7 @@ impl VirtQueue {
     /// here as well, including extra cases where the used buffer is shorter than `min_bytes`.
     ///
     /// For more information, see [`Self::pop_used`].
-    pub(crate) fn pop_used_with_min_bytes(
+    pub fn pop_used_with_min_bytes(
         &mut self,
         min_bytes: usize,
     ) -> Result<(u16, u32), PopUsedError> {
@@ -486,7 +486,7 @@ impl VirtQueue {
     }
 
     /// Returns whether the driver should notify the device.
-    pub(crate) fn should_notify(&self) -> bool {
+    pub fn should_notify(&self) -> bool {
         // Read barrier.
         fence(Ordering::SeqCst);
 
@@ -495,7 +495,7 @@ impl VirtQueue {
     }
 
     /// Notifies the device that there are available elements.
-    pub(crate) fn notify(&mut self) {
+    pub fn notify(&mut self) {
         if self.notify_config.is_modern() {
             self.notify_config
                 .write_once::<u32>(0, self.queue_idx)
@@ -544,7 +544,7 @@ impl VirtQueue {
 
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, Default, Pod)]
-pub(crate) struct Descriptor {
+pub struct Descriptor {
     addr: u64,
     len: u32,
     flags: DescFlags,
@@ -595,7 +595,7 @@ impl PodOnce for DescFlags {}
 /// It is only written by the driver and read by the device.
 #[repr(C, align(2))]
 #[derive(Clone, Copy, Debug, Pod)]
-pub(crate) struct AvailRing {
+pub struct AvailRing {
     flags: AvailFlags,
     /// A driver MUST NOT decrement the idx.
     idx: u16,
@@ -608,7 +608,7 @@ pub(crate) struct AvailRing {
 #[padding_struct]
 #[repr(C, align(4))]
 #[derive(Clone, Copy, Debug, Pod)]
-pub(crate) struct UsedRing {
+pub struct UsedRing {
     flags: u16,
     /// The next index of the used element in the ring array.
     idx: u16,
