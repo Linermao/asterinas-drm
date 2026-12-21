@@ -31,7 +31,8 @@ use aster_drm::{
         modeset::{
             KmsModesetState,
             atomic::{
-                DrmAtomicOps, DrmAtomicState, DrmPlaneCheckLimits, set_crtc::KmsSetCrtcConfig,
+                DrmAtomicOps, DrmAtomicState, DrmModeCheckLimits, DrmPlaneCheckLimits,
+                set_crtc::KmsSetCrtcConfig,
             },
         },
         objects::{
@@ -292,18 +293,18 @@ impl DrmAtomicOps for SimpleDrmDevice {
         object_store: &KmsObjectStore,
         atomic_state: &mut DrmAtomicState,
     ) -> Result<()> {
+        let fixed_mode_size = DrmSize::new(
+            u32::try_from(self.boot_framebuffer.width())?,
+            u32::try_from(self.boot_framebuffer.height())?,
+        );
         atomic_state.check(
             modeset_state,
             object_store,
             DrmPlaneCheckLimits::new(1 << 16, 1 << 16, false, false),
-            DrmSize::new(
-                u32::try_from(self.boot_framebuffer.width())?,
-                u32::try_from(self.boot_framebuffer.height())?,
-            ),
+            DrmModeCheckLimits::new(fixed_mode_size, fixed_mode_size),
         )?;
         Ok(())
     }
-
     fn atomic_commit(
         &self,
         modeset_state: &mut KmsModesetState,

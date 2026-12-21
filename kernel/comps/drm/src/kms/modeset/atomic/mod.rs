@@ -436,12 +436,12 @@ impl DrmAtomicState {
         &mut self,
         modeset_state: &KmsModesetState,
         object_store: &KmsObjectStore,
-        limits: DrmPlaneCheckLimits,
-        fixed_size: DrmSize,
+        plane_limits: DrmPlaneCheckLimits,
+        mode_limits: DrmModeCheckLimits,
     ) -> Result<()> {
-        self.check_planes(modeset_state, object_store, limits)?;
+        self.check_planes(modeset_state, object_store, plane_limits)?;
         self.check_crtc_primary_plane(modeset_state, object_store)?;
-        self.check_crtc_mode_size(modeset_state, object_store, fixed_size)?;
+        self.check_crtc_mode_size(modeset_state, object_store, mode_limits)?;
         self.check_crtc_connectors(modeset_state, object_store)?;
         self.check_connector_routing(modeset_state, object_store)?;
 
@@ -457,7 +457,7 @@ impl DrmAtomicState {
         &self,
         modeset_state: &KmsModesetState,
         object_store: &KmsObjectStore,
-        limits: DrmPlaneCheckLimits,
+        plane_limits: DrmPlaneCheckLimits,
     ) -> Result<()> {
         for plane in object_store.static_objects().planes() {
             let plane_state = match self.plane_states.get(&plane.index()) {
@@ -477,7 +477,7 @@ impl DrmAtomicState {
                 None => modeset_state.crtc_state(crtc.index()).display_mode(),
             };
 
-            if display_mode.is_none() && !limits.can_update_disabled_crtc {
+            if display_mode.is_none() && !plane_limits.can_update_disabled_crtc {
                 return Err(errno!(
                     EINVAL,
                     "the plane cannot be updated on a disabled CRTC",
@@ -495,8 +495,8 @@ impl DrmAtomicState {
             ] {
                 let src = u64::from(src.raw());
                 let dst = u64::from(dst);
-                let min = u64::from(limits.min_scale) * dst;
-                let max = u64::from(limits.max_scale) * dst;
+                let min = u64::from(plane_limits.min_scale) * dst;
+                let max = u64::from(plane_limits.max_scale) * dst;
 
                 if !(min..=max).contains(&src) {
                     return Err(errno!(ERANGE, "the plane scaling ratio is unsupported"));
@@ -504,7 +504,7 @@ impl DrmAtomicState {
             }
 
             // If positioning is unsupported, a visible plane must cover the entire display area.
-            if !limits.can_position
+            if !plane_limits.can_position
                 && let Some(mode) = display_mode
             {
                 let display_area = DrmCrtcRect::new(0, 0, mode.hdisplay(), mode.vdisplay());
@@ -576,15 +576,12 @@ impl DrmAtomicState {
         Ok(())
     }
 
-    /// Checks that each configured CRTC's display mode matches `fixed_size`.
-    ///
-    /// Drivers with a fixed output size can use this helper to validate the
-    /// active width and height of the display modes after applying pending changes.
+    /// Checks the display mode size of each configured CRTC in the resulting state.
     fn check_crtc_mode_size(
         &self,
         modeset_state: &KmsModesetState,
         object_store: &KmsObjectStore,
-        fixed_size: DrmSize,
+        mode_limits: DrmModeCheckLimits,
     ) -> Result<()> {
         for crtc in object_store.static_objects().crtcs() {
             let display_mode = match self.crtc_states.get(&crtc.index()) {
@@ -597,13 +594,13 @@ impl DrmAtomicState {
                 continue;
             };
 
-            if display_mode.hdisplay() != fixed_size.width()
-                || display_mode.vdisplay() != fixed_size.height()
-            {
-                return Err(errno!(
-                    EINVAL,
-                    "the display mode size does not match the fixed output size"
-                ));
+            let mode_size = DrmSize::new(display_mode.hdisplay(), display_mode.vdisplay());
+
+            if !mode_size.is_within(
+                mode_limits.min_size.width()..=mode_limits.max_size.width(),
+                mode_limits.min_size.height()..=mode_limits.max_size.height(),
+            ) {
+                return Err(errno!(EINVAL, "the display mode size is unsupported"));
             }
         }
 
@@ -825,6 +822,18 @@ impl DrmPlaneCheckLimits {
             can_position,
             can_update_disabled_crtc,
         }
+    }
+}
+
+/// Driver limits for the visible dimensions of a CRTC display mode.
+pub struct DrmModeCheckLimits {
+    min_size: DrmSize,
+    max_size: DrmSize,
+}
+
+impl DrmModeCheckLimits {
+    pub fn new(min_size: DrmSize, max_size: DrmSize) -> Self {
+        Self { min_size, max_size }
     }
 }
 
