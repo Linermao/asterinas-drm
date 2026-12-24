@@ -212,8 +212,14 @@ impl DrmDevice for SimpleDrmDevice {
 }
 
 impl DrmGemOps for SimpleDrmDevice {
-    fn create_dumb(&self, size: usize) -> Result<Arc<DrmGemObject>> {
-        DrmGemShmemBackend::new_object(size)
+    fn create_dumb(
+        &self,
+        _dimensions: DrmSize,
+        _bpp: u32,
+        _pitch: u32,
+        size_bytes: usize,
+    ) -> Result<Arc<DrmGemObject>> {
+        DrmGemShmemBackend::new_object(size_bytes)
     }
 }
 

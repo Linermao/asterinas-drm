@@ -18,10 +18,13 @@ macro_rules! __log_prefix {
     };
 }
 
+mod device;
 mod driver;
+mod gem;
+mod queue;
 
 #[init_component(process)]
 fn init() -> Result<(), ComponentInitError> {
-    virtio_driver::register_driver(VirtioGpuDriver::new()).unwrap();
+    virtio_driver::register_driver(VirtioGpuDriver).unwrap();
     Ok(())
 }

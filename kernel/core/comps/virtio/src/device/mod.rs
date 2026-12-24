@@ -45,6 +45,7 @@ pub enum VirtioDeviceType {
 pub enum VirtioDeviceError {
     Transport(VirtioTransportError),
     ResourceAlloc(ostd::Error),
+    Initialization(ostd::Error),
     InvalidQueueArgs,
     UnsupportedConfig,
 }

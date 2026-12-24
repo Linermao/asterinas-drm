@@ -491,9 +491,14 @@ dependencies = [
 name = "aster-virtio-gpu"
 version = "0.1.0"
 dependencies = [
+ "aster-core",
+ "aster-drm",
+ "aster-util",
  "aster-virtio",
  "component",
+ "hashbrown 0.14.5",
  "ostd",
+ "zerocopy",
 ]
 
 [[package]]

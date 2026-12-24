@@ -48,6 +48,11 @@ pub struct DrmGemShmemBackend {
 }
 
 impl DrmGemShmemBackend {
+    /// Uses existing backing frames in object-relative order.
+    pub fn from_pages(pages: Arc<[UFrame]>) -> Self {
+        Self { pages }
+    }
+
     /// Creates a shmem-backed GEM object with a page-aligned size.
     pub fn new_object(size: usize) -> Result<Arc<DrmGemObject>> {
         let page_count = size / PAGE_SIZE;
@@ -56,9 +61,7 @@ impl DrmGemShmemBackend {
         for _ in 0..page_count {
             pages.push(FrameAllocOptions::new().alloc_frame()?.into());
         }
-        let backend = Arc::new(Self {
-            pages: pages.into(),
-        });
+        let backend = Arc::new(Self::from_pages(pages.into()));
 
         Ok(Arc::new(DrmGemObject::new(size, backend)?))
     }

@@ -1,34 +1,18 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! VirtIO GPU matching and queue initialization.
+//! VirtIO GPU matching and probing.
 
-use alloc::{sync::Arc, vec::Vec};
+use alloc::sync::Arc;
 
 use aster_virtio::{
     bus::VirtioDevice,
     device::{VirtioDeviceError, VirtioDeviceType},
     driver::VirtioDriver,
-    queue::VirtQueue,
-    transport::DeviceStatus,
 };
-use ostd::sync::Mutex;
 
-const CONTROL_QUEUE_INDEX: u16 = 0;
-const CURSOR_QUEUE_INDEX: u16 = 1;
-const CONTROL_QUEUE_SIZE: u16 = 64;
-const CURSOR_QUEUE_SIZE: u16 = 16;
+use super::device::VirtioGpuDevice;
 
-pub(super) struct VirtioGpuDriver {
-    queues: Mutex<Vec<[VirtQueue; 2]>>,
-}
-
-impl VirtioGpuDriver {
-    pub(super) fn new() -> Self {
-        Self {
-            queues: Mutex::new(Vec::new()),
-        }
-    }
-}
+pub(super) struct VirtioGpuDriver;
 
 impl VirtioDriver for VirtioGpuDriver {
     fn name(&self) -> &str {
@@ -49,11 +33,6 @@ impl VirtioDriver for VirtioGpuDriver {
         _negotiated_features: u64,
     ) -> Result<(), VirtioDeviceError> {
         ostd::debug!("probing {device:?}");
-        let transport = device.payload().as_ref();
-        let control_queue = VirtQueue::new(CONTROL_QUEUE_INDEX, CONTROL_QUEUE_SIZE, transport)?;
-        let cursor_queue = VirtQueue::new(CURSOR_QUEUE_INDEX, CURSOR_QUEUE_SIZE, transport)?;
-        transport.add_device_status(DeviceStatus::DRIVER_OK)?;
-        self.queues.lock().push([control_queue, cursor_queue]);
-        Ok(())
+        VirtioGpuDevice::init(device)
     }
 }

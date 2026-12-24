@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use alloc::{boxed::Box, collections::BTreeMap, sync::Arc};
-use core::fmt::Debug;
+use core::{any::Any, fmt::Debug};
 
 use aster_core::{fs::file::MappedObject, prelude::*};
 use ostd::{mm::PAGE_SIZE, sync::Mutex};
@@ -39,6 +39,11 @@ impl DrmGemObject {
     /// Returns the page-aligned object size in bytes.
     pub fn size(&self) -> usize {
         self.size
+    }
+
+    /// Returns the backend if it has the requested driver-specific type.
+    pub fn backend<T: DrmGemObjectBackend>(&self) -> Option<&T> {
+        (self.backend.as_ref() as &dyn Any).downcast_ref()
     }
 
     /// Reads bytes from the object's backing storage.
@@ -98,7 +103,7 @@ impl DrmGemObject {
 }
 
 /// The device-provided memory backend of a GEM object.
-pub trait DrmGemObjectBackend: Debug + Send + Sync {
+pub trait DrmGemObjectBackend: Any + Debug + Send + Sync {
     /// Reads object data into a kernel buffer using CPU access.
     ///
     /// Backends only need to implement this method when their object contents must

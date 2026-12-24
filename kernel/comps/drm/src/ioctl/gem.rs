@@ -3,7 +3,7 @@
 use aster_core::prelude::*;
 use ostd::mm::PAGE_SIZE;
 
-use crate::{file::DrmFile, ioctl::ioctl_defs};
+use crate::{file::DrmFile, ioctl::ioctl_defs, utils::DrmSize};
 
 impl DrmFile {
     pub(super) fn drm_gem_close(&self, cmd: ioctl_defs::GemClose) -> Result<i32> {
@@ -30,7 +30,7 @@ impl DrmFile {
 
         // Linux rejects dumb buffers whose page-aligned size does not fit in `u32`,
         // even though the UAPI exposes the resulting size as `u64`.
-        let Some(size) = pitch
+        let Some(size_bytes) = pitch
             .checked_mul(args.height)
             .and_then(|size| size.checked_next_multiple_of(PAGE_SIZE as u32))
         else {
@@ -41,7 +41,8 @@ impl DrmFile {
         };
 
         let gem_ops = self.device().as_gem_ops().ok_or(Errno::EOPNOTSUPP)?;
-        let gem_object = gem_ops.create_dumb(size as usize)?;
+        let dimensions = DrmSize::new(args.width, args.height);
+        let gem_object = gem_ops.create_dumb(dimensions, args.bpp, pitch, size_bytes as usize)?;
 
         args.pitch = pitch;
         args.size = gem_object.size() as u64;

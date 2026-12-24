@@ -18,7 +18,7 @@ use core::fmt::Debug;
 
 use aster_core::prelude::*;
 
-use crate::gem::object::DrmGemObject;
+use crate::{gem::object::DrmGemObject, utils::DrmSize};
 
 pub(crate) mod mmap_offset;
 pub mod object;
@@ -31,6 +31,12 @@ pub mod shmem;
 /// Every GEM-capable driver implements [`DrmGemOps::create_dumb`]. A driver
 /// without dumb-buffer support returns `EOPNOTSUPP`.
 pub trait DrmGemOps: Debug + Send + Sync {
-    /// Creates a dumb GEM buffer with the requested size.
-    fn create_dumb(&self, size: usize) -> Result<Arc<DrmGemObject>>;
+    /// Creates a dumb GEM buffer with the requested layout.
+    fn create_dumb(
+        &self,
+        dimensions: DrmSize,
+        bpp: u32,
+        pitch: u32,
+        size_bytes: usize,
+    ) -> Result<Arc<DrmGemObject>>;
 }
