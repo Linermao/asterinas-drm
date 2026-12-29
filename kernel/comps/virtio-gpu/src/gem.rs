@@ -27,7 +27,7 @@ use aster_drm::{
 };
 use ostd::{
     mm::{
-        FrameAllocOptions, HasDaddr, HasSize, PAGE_SIZE, UFrame,
+        HasDaddr, HasSize,
         dma::{DmaStream, ToDevice},
     },
     sync::{LocalIrqDisabled, SpinLock},
@@ -35,8 +35,6 @@ use ostd::{
 
 use crate::queue::control::{ControlQueue, MemoryEntry, ResourceFormat};
 
-// Group pages into small segments to limit the number of backing entries.
-const DMA_SEGMENT_PAGES: usize = 16;
 pub(super) const XRGB8888_BYTES_PER_PIXEL: u32 = 4;
 
 pub(super) struct VirtioGpuResources {
@@ -66,18 +64,23 @@ impl VirtioGpuResources {
         })
     }
 
-    pub(super) fn on_control_completion(&self) {
-        if !self.retired.lock().is_empty() {
-            self.schedule_cleanup();
-        }
-    }
-
     pub(super) fn create_dumb(
         self: &Arc<Self>,
         dimension: DrmSize,
         size_bytes: usize,
     ) -> Result<Arc<DrmGemObject>> {
-        let (shmem, dma) = alloc_backing(size_bytes)?;
+        let shmem = DrmGemShmemBackend::new(size_bytes)?;
+        let dma = shmem
+            .segments()
+            .iter()
+            .cloned()
+            .map(|segment| {
+                let mapping = DmaStream::map(segment, false)?;
+                mapping.sync_to_device(0..mapping.size())?;
+                Ok(mapping)
+            })
+            .collect::<Result<Vec<_>>>()?;
+
         let entries = dma
             .iter()
             .map(|segment| MemoryEntry::new(segment.daddr() as u64, segment.size() as u32))
@@ -87,7 +90,7 @@ impl VirtioGpuResources {
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
             .map_err(|_| Errno::ENOSPC)?
             + 1;
-            
+
         // Retire the resource on failure too, since a timed-out command may complete later.
         let backend = Arc::new(VirtioGpuGemBackend {
             owner: self.clone(),
@@ -157,6 +160,21 @@ pub(super) struct VirtioGpuGemBackend {
 }
 
 impl VirtioGpuGemBackend {
+    pub(super) fn resource_id(&self) -> u32 {
+        self.resource_id
+    }
+
+    pub(super) fn dimension(&self) -> DrmSize {
+        self.dimension
+    }
+
+    pub(super) fn sync_to_device(&self) -> Result<()> {
+        for mapping in &self.dma {
+            mapping.sync_to_device(0..mapping.size())?;
+        }
+        Ok(())
+    }
+
     pub(super) fn for_framebuffer(framebuffer: &DrmFramebuffer) -> Result<&Self> {
         let backend = framebuffer
             .gem_object()
@@ -176,17 +194,16 @@ impl VirtioGpuGemBackend {
         Ok(backend)
     }
 
-    pub(super) fn resource_id(&self) -> u32 {
-        self.resource_id
-    }
-
     pub(super) fn transfer_to_host(&self, rect: DrmRect) -> Result<()> {
         // The backing is tightly packed, with the same stride as the host resource.
-        let pixel = u64::from(rect.y()) * u64::from(self.dimension.width()) + u64::from(rect.x());
-        let offset = pixel * u64::from(XRGB8888_BYTES_PER_PIXEL);
-        self.owner
-            .control_queue
-            .transfer_to_host_2d(self.resource_id, rect, offset, &self.dma)
+        let pixel = (rect.y()) * (self.dimension.width()) + (rect.x());
+        let offset = pixel * XRGB8888_BYTES_PER_PIXEL;
+        self.owner.control_queue.transfer_to_host_2d(
+            self.resource_id,
+            rect,
+            offset as u64,
+            &self.dma,
+        )
     }
 }
 
@@ -214,30 +231,4 @@ impl Drop for VirtioGpuGemBackend {
 struct RetiredResource {
     id: u32,
     _dma: Vec<DmaStream<ToDevice>>,
-}
-
-fn alloc_backing(size_bytes: usize) -> Result<(DrmGemShmemBackend, Vec<DmaStream<ToDevice>>)> {
-    let num_pages = size_bytes / PAGE_SIZE;
-    let mut pages = Vec::<UFrame>::with_capacity(num_pages);
-    let mut dma = Vec::new();
-    let mut segment_pages = DMA_SEGMENT_PAGES;
-    let alloc = FrameAllocOptions::new();
-
-    while pages.len() < num_pages {
-        let count = segment_pages.min(num_pages - pages.len());
-        let segment = match alloc.alloc_segment(count) {
-            Ok(segment) => segment,
-            Err(err) if count == 1 => return Err(err.into()),
-            Err(_) => {
-                segment_pages = count / 2;
-                continue;
-            }
-        };
-        let mapping = DmaStream::map(segment.clone().into(), false)?;
-        // A mapping may use a separate DMA buffer that needs the initial zeroed contents.
-        mapping.sync_to_device(0..mapping.size())?;
-        dma.push(mapping);
-        pages.extend(segment.into_iter().map(UFrame::from));
-    }
-    Ok((DrmGemShmemBackend::from_pages(pages.into()), dma))
 }

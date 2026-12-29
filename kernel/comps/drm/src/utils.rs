@@ -276,6 +276,15 @@ impl DrmSourceRect {
 
         rect_left <= left && rect_top <= top && right <= rect_right && bottom <= rect_bottom
     }
+
+    pub fn integer_rect(&self) -> DrmRect {
+        DrmRect::new(
+            self.x().integer_part(),
+            self.y().integer_part(),
+            self.width().integer_part(),
+            self.height().integer_part(),
+        )
+    }
 }
 
 /// An unsigned 16.16 source coordinate or extent in framebuffer pixels.

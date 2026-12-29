@@ -33,7 +33,7 @@ use aster_drm::{
         },
         pixel_format::DrmPixelFormat,
     },
-    utils::{DrmRect, DrmSize, DrmSourceRect},
+    utils::{DrmRect, DrmSize},
 };
 use aster_virtio::{bus::VirtioDevice, device::VirtioDeviceError, transport::DeviceStatus};
 use ostd::{arch::trap::TrapFrame, io::IoMem, mm::VmIoOnce, sync::Mutex};
@@ -61,7 +61,7 @@ const DEFAULT_REFRESH_HZ: NonZeroU32 = NonZeroU32::new(60).unwrap();
 #[derive(Debug)]
 pub(super) struct VirtioGpuDevice {
     virtio_device: Arc<VirtioDevice>,
-    config: IoMem, 
+    config: IoMem,
 
     control_queue: Arc<ControlQueue>,
     #[expect(dead_code)]
@@ -69,7 +69,6 @@ pub(super) struct VirtioGpuDevice {
 
     resources: Arc<VirtioGpuResources>,
     display_infos: Mutex<Option<[ScanoutInfo; MAX_SCANOUTS as usize]>>,
-    scanouts: Mutex<Box<[ScanoutState]>>,
 
     kms: DrmKms,
 }
@@ -105,7 +104,6 @@ impl VirtioGpuDevice {
             resources,
             cursor_queue,
             display_infos: Mutex::new(None),
-            scanouts: Mutex::new((0..num_scanouts).map(|_| ScanoutState::default()).collect()),
             kms,
         });
 
@@ -329,85 +327,47 @@ impl DrmAtomicOps for VirtioGpuDevice {
     }
 
     fn atomic_commit_tail(&self, modeset_state: &KmsModesetState, object_store: &KmsObjectStore) {
-        let mut scanouts = self.scanouts.lock();
         for crtc in object_store.static_objects().crtcs() {
-            let index = crtc.index();
-            let scanout_id = index.get() as u32;
-            let scanout_state = &mut scanouts[index.get()];
             let primary = crtc.primary_plane().upgrade().unwrap();
             let plane_state = modeset_state.plane_state(primary.index());
-            let framebuffer = if modeset_state.crtc_state(index).is_active() {
+            let framebuffer = if modeset_state.crtc_state(crtc.index()).is_active() {
                 plane_state.framebuffer()
             } else {
                 None
             };
-            if let Err(error) = scanout_state.update(
-                &self.control_queue,
-                scanout_id,
-                framebuffer,
-                plane_state.source_rect(),
-            ) {
-                ostd::warn!("failed to update VirtIO GPU scanout {scanout_id}: {error:?}");
-            }
-        }
-    }
-}
 
-#[derive(Debug, Default)]
-struct ScanoutState {
-    resource_id: u32,
-    rect: DrmRect,
-    // Keep the last confirmed binding alive until the device accepts a new one.
-    _framebuffer: Option<Arc<DrmFramebuffer>>,
-    needs_rebind: bool,
-}
+            if let Some(framebuffer) = framebuffer {
+                let source_rect = plane_state.source_rect().integer_rect();
+                // TODO
+                let backend = framebuffer
+                    .gem_object()
+                    .backend::<VirtioGpuGemBackend>()
+                    .unwrap();
 
-impl ScanoutState {
-    fn update(
-        &mut self,
-        queue: &ControlQueue,
-        scanout_id: u32,
-        framebuffer: Option<&Arc<DrmFramebuffer>>,
-        source: DrmSourceRect,
-    ) -> Result<()> {
-        let (resource_id, rect) = if let Some(framebuffer) = framebuffer {
-            let (Some(x), Some(y), Some(width), Some(height)) = (
-                source.x().try_to_pixels(),
-                source.y().try_to_pixels(),
-                source.width().try_to_pixels(),
-                source.height().try_to_pixels(),
-            ) else {
-                return Err(errno!(
-                    EINVAL,
-                    "the VirtIO GPU requires a pixel-aligned source rectangle"
-                ));
-            };
-            let rect = DrmRect::new(x, y, width, height);
-            if rect.is_empty() {
-                return Err(errno!(EINVAL, "the VirtIO GPU source rectangle is empty"));
-            }
-            let backend = VirtioGpuGemBackend::for_framebuffer(framebuffer)?;
-            backend.transfer_to_host(rect)?;
-            (backend.resource_id(), rect)
-        } else {
-            // Resource ID zero disables the scanout.
-            (0, DrmRect::default())
-        };
+                // TODO
+                backend.sync_to_device().unwrap();
 
-        if self.needs_rebind || self.resource_id != resource_id || self.rect != rect {
-            // A timeout leaves the actual device binding uncertain until the next commit.
-            self.needs_rebind = true;
-            queue.set_scanout(scanout_id, resource_id, rect)?;
-            *self = Self {
-                resource_id,
-                rect,
-                _framebuffer: framebuffer.cloned(),
-                needs_rebind: false,
+                // TODO
+                let resource_id = backend.resource_id();
+                // The backing is tightly packed, with the same stride as the host resource.
+                let offset = source_rect.y() * framebuffer.pitch()
+                    + source_rect.x() * XRGB8888_BYTES_PER_PIXEL;
+
+                self.control_queue
+                    .transfer_to_host_2d(resource_id, source_rect, offset as u64)
+                    .unwrap();
+                self.control_queue
+                    .set_scanout(crtc.index().get() as u32, resource_id, source_rect)
+                    .unwrap();
+                self.control_queue
+                    .flush_resource(resource_id, source_rect)
+                    .unwrap();
+            } else {
+                // TODO
+                self.control_queue
+                    .set_scanout(crtc.index().get() as u32, 0, DrmRect::default())
+                    .unwrap();
             };
         }
-        if framebuffer.is_some() {
-            queue.flush_resource(resource_id, rect)?;
-        }
-        Ok(())
     }
 }

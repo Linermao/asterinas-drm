@@ -126,7 +126,6 @@ impl ControlQueue {
         resource_id: u32,
         rect: DrmRect,
         offset: u64,
-        backing: &[DmaStream<ToDevice>],
     ) -> Result<()> {
         let command = TransferToHost2dCmd(TransferToHost2d::new(resource_id, rect, offset));
         self.submit_command(command)

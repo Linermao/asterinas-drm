@@ -138,20 +138,12 @@ impl SimpleDrmDevice {
         framebuffer: &DrmFramebuffer,
         source_rect: DrmSourceRect,
     ) -> Result<()> {
-        let (Some(x), Some(y), Some(width), Some(height)) = (
-            source_rect.x().try_to_pixels(),
-            source_rect.y().try_to_pixels(),
-            source_rect.width().try_to_pixels(),
-            source_rect.height().try_to_pixels(),
-        ) else {
-            return Err(errno!(
-                EINVAL,
-                "simpledrm requires a pixel-aligned source rectangle"
-            ));
-        };
+        let source_rect = source_rect.integer_rect();
         let output_width = self.boot_framebuffer.width();
         let output_height = self.boot_framebuffer.height();
-        if width as usize != output_width || height as usize != output_height {
+        if source_rect.width() as usize != output_width
+            || source_rect.height() as usize != output_height
+        {
             return Err(errno!(
                 EINVAL,
                 "the simpledrm scanout size does not match the physical framebuffer"
@@ -159,7 +151,7 @@ impl SimpleDrmDevice {
         }
 
         let bytes_per_pixel = framebuffer.pixel_format().bytes_per_pixel();
-        let row_len = width as usize * bytes_per_pixel;
+        let row_len = source_rect.width() as usize * bytes_per_pixel;
         let destination_pitch = self.boot_framebuffer.line_size();
         if row_len > destination_pitch {
             return Err(errno!(
@@ -171,8 +163,8 @@ impl SimpleDrmDevice {
         let source_pitch = framebuffer.pitch() as usize;
         // Modeset validation guarantees that the source rectangle fits in the framebuffer.
         let source_start = framebuffer.offset() as usize
-            + y as usize * source_pitch
-            + x as usize * bytes_per_pixel;
+            + source_rect.y() as usize * source_pitch
+            + source_rect.x() as usize * bytes_per_pixel;
         let mut row = vec![0; row_len];
 
         for row_index in 0..output_height {
