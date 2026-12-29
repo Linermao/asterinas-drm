@@ -40,7 +40,10 @@ use ostd::{arch::trap::TrapFrame, io::IoMem, mm::VmIoOnce, sync::Mutex};
 
 use crate::{
     gem::{VirtioGpuGemBackend, VirtioGpuResources, XRGB8888_BYTES_PER_PIXEL},
-    queue::{control::ControlQueue, cursor::CursorQueue},
+    queue::{
+        control::{ControlQueue, ScanoutInfo},
+        cursor::CursorQueue,
+    },
 };
 
 pub(super) const MAX_SCANOUTS: u32 = 16;
@@ -58,13 +61,14 @@ const DEFAULT_REFRESH_HZ: NonZeroU32 = NonZeroU32::new(60).unwrap();
 #[derive(Debug)]
 pub(super) struct VirtioGpuDevice {
     virtio_device: Arc<VirtioDevice>,
-    config: IoMem,
+    config: IoMem, 
 
     control_queue: Arc<ControlQueue>,
     #[expect(dead_code)]
     cursor_queue: CursorQueue,
 
     resources: Arc<VirtioGpuResources>,
+    display_infos: Mutex<Option<[ScanoutInfo; MAX_SCANOUTS as usize]>>,
     scanouts: Mutex<Box<[ScanoutState]>>,
 
     kms: DrmKms,
@@ -100,6 +104,7 @@ impl VirtioGpuDevice {
             control_queue,
             resources,
             cursor_queue,
+            display_infos: Mutex::new(None),
             scanouts: Mutex::new((0..num_scanouts).map(|_| ScanoutState::default()).collect()),
             kms,
         });
@@ -177,7 +182,6 @@ impl DrmGemOps for VirtioGpuDevice {
         &self,
         dimensions: DrmSize,
         bpp: u32,
-        pitch: u32,
         size_bytes: usize,
     ) -> Result<Arc<DrmGemObject>> {
         if !dimensions.is_within(1..=MAX_FB_DIMENSION, 1..=MAX_FB_DIMENSION) {
@@ -186,9 +190,7 @@ impl DrmGemOps for VirtioGpuDevice {
                 "the VirtIO GPU dumb buffer dimensions are unsupported"
             ));
         }
-        if bpp != XRGB8888_BYTES_PER_PIXEL * u8::BITS
-            || pitch != dimensions.width() * XRGB8888_BYTES_PER_PIXEL
-        {
+        if bpp != XRGB8888_BYTES_PER_PIXEL * u8::BITS {
             return Err(errno!(
                 EINVAL,
                 "the VirtIO GPU dumb buffer must be packed XRGB8888"
@@ -211,20 +213,30 @@ impl DrmKmsOps for VirtioGpuDevice {
     fn probe_connector(&self, connector: &DrmConnector) -> Result<DrmConnectorProbeState> {
         const DISPLAY_EVENT: u32 = 1 << 0;
 
-        let events = self
-            .config
-            .read_once::<u32>(ConfigRegister::EventsRead as usize)?;
-        let events = u32::from_le(events);
-        if events & DISPLAY_EVENT != 0 {
-            // Acknowledge first so that a change during the query stays pending.
-            self.config
-                .write_once(ConfigRegister::EventsClear as usize, &DISPLAY_EVENT.to_le())?;
-        }
-        let display_info = self.control_queue.get_display_info()?;
+        let scanout_info = {
+            let mut caches = self.display_infos.lock();
+            let events = u32::from_le(
+                self.config
+                    .read_once::<u32>(ConfigRegister::EventsRead as usize)?,
+            );
+            if events & DISPLAY_EVENT != 0 {
+                *caches = None;
+                self.config
+                    .write_once(ConfigRegister::EventsClear as usize, &DISPLAY_EVENT.to_le())?;
+            }
 
-        let scanout_info = display_info
-            .get(connector.index().get())
-            .ok_or(Errno::EINVAL)?;
+            if caches.is_none() {
+                *caches = Some(self.control_queue.get_display_info()?);
+            }
+
+            let connector_index = connector.index().get();
+            caches
+                .as_ref()
+                .and_then(|scanouts| scanouts.get(connector_index))
+                .copied()
+                .ok_or(errno!(EINVAL, "TODO: "))?
+        };
+
         let status = if scanout_info.enabled() {
             DrmConnectorStatus::Connected
         } else {

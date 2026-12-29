@@ -36,7 +36,6 @@ pub trait DrmGemOps: Debug + Send + Sync {
         &self,
         dimensions: DrmSize,
         bpp: u32,
-        pitch: u32,
         size_bytes: usize,
     ) -> Result<Arc<DrmGemObject>>;
 }

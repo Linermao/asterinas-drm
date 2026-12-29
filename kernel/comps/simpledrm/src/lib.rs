@@ -216,10 +216,10 @@ impl DrmGemOps for SimpleDrmDevice {
         &self,
         _dimensions: DrmSize,
         _bpp: u32,
-        _pitch: u32,
         size_bytes: usize,
     ) -> Result<Arc<DrmGemObject>> {
-        DrmGemShmemBackend::new_object(size_bytes)
+        let backend = Arc::new(DrmGemShmemBackend::new(size_bytes)?);
+        Ok(Arc::new(DrmGemObject::new(size_bytes, backend)?))
     }
 }
 

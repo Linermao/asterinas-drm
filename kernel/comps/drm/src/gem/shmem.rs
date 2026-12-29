@@ -3,9 +3,9 @@
 use alloc::{boxed::Box, sync::Arc, vec::Vec};
 
 use aster_core::{fs::file::MappedObject, prelude::*, vm::vmar::MapHandle};
-use ostd::mm::{FrameAllocOptions, PAGE_SIZE, UFrame, VmIo};
+use ostd::mm::{FrameAllocOptions, PAGE_SIZE, UFrame, USegment, VmIo};
 
-use crate::gem::object::{DrmGemObject, DrmGemObjectBackend};
+use crate::gem::object::DrmGemObjectBackend;
 
 /// A VM-facing view into a shmem-backed GEM object.
 #[derive(Debug)]
@@ -44,26 +44,53 @@ impl MappedObject for DrmGemShmemMappedObject {
 /// to avoid large upfront allocations.
 #[derive(Clone, Debug)]
 pub struct DrmGemShmemBackend {
+    // Keep a flat page index for faults and reads across variable-sized segments.
     pages: Arc<[UFrame]>,
+    segments: Arc<[USegment]>,
 }
 
 impl DrmGemShmemBackend {
-    /// Uses existing backing frames in object-relative order.
-    pub fn from_pages(pages: Arc<[UFrame]>) -> Self {
-        Self { pages }
+    /// Allocates zeroed backing pages in physically contiguous segments.
+    pub fn new(size_bytes: usize) -> Result<Self> {
+        // Limit the number of DMA mappings without requiring large contiguous allocations.
+        const MAX_SEGMENT_PAGES: usize = 16;
+
+        if size_bytes == 0 || !size_bytes.is_multiple_of(PAGE_SIZE) {
+            return Err(errno!(
+                EINVAL,
+                "the shmem size must be nonzero and page-aligned"
+            ));
+        }
+
+        let num_pages = size_bytes / PAGE_SIZE;
+        let mut pages = Vec::<UFrame>::with_capacity(num_pages);
+        let mut segments = Vec::<USegment>::with_capacity(num_pages.div_ceil(MAX_SEGMENT_PAGES));
+        let mut num_segment_pages = MAX_SEGMENT_PAGES;
+        let allocator = FrameAllocOptions::new();
+
+        while pages.len() < num_pages {
+            let count = num_segment_pages.min(num_pages - pages.len());
+            let segment = match allocator.alloc_segment(count) {
+                Ok(segment) => segment,
+                Err(err) if count == 1 => return Err(err.into()),
+                Err(_) => {
+                    num_segment_pages = count / 2;
+                    continue;
+                }
+            };
+            segments.push(segment.clone().into());
+            pages.extend(segment.into_iter().map(UFrame::from));
+        }
+
+        Ok(Self {
+            pages: pages.into(),
+            segments: segments.into(),
+        })
     }
 
-    /// Creates a shmem-backed GEM object with a page-aligned size.
-    pub fn new_object(size: usize) -> Result<Arc<DrmGemObject>> {
-        let page_count = size / PAGE_SIZE;
-        let mut pages = Vec::<UFrame>::with_capacity(page_count);
-
-        for _ in 0..page_count {
-            pages.push(FrameAllocOptions::new().alloc_frame()?.into());
-        }
-        let backend = Arc::new(Self::from_pages(pages.into()));
-
-        Ok(Arc::new(DrmGemObject::new(size, backend)?))
+    /// Returns the backing segments in object-relative order.
+    pub fn segments(&self) -> &[USegment] {
+        &self.segments
     }
 }
 

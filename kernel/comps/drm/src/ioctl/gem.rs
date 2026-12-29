@@ -23,6 +23,7 @@ impl DrmFile {
             ));
         }
 
+        // TODO: Let drivers compute the pitch when hardware requires additional row alignment.
         let bits_per_row = u64::from(args.width) * u64::from(args.bpp);
         let Ok(pitch) = u32::try_from(bits_per_row.div_ceil(8)) else {
             return Err(errno!(EINVAL, "the dumb-buffer pitch overflows u32"));
@@ -42,7 +43,7 @@ impl DrmFile {
 
         let gem_ops = self.device().as_gem_ops().ok_or(Errno::EOPNOTSUPP)?;
         let dimensions = DrmSize::new(args.width, args.height);
-        let gem_object = gem_ops.create_dumb(dimensions, args.bpp, pitch, size_bytes as usize)?;
+        let gem_object = gem_ops.create_dumb(dimensions, args.bpp, size_bytes as usize)?;
 
         args.pitch = pitch;
         args.size = gem_object.size() as u64;
